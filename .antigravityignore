@@ -4,3 +4,6 @@ data/*.db
 data/drafts/
 .venv/
 mutants/
+config/*.yaml
+!config/*.example.yaml
+

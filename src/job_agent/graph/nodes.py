@@ -79,6 +79,28 @@ def _parse_review_input(
     return "message", text
 
 
+def resolve_job_summary(
+    plan_summary: str | None,
+    description: str | None,
+    *,
+    max_chars: int = 320,
+) -> str:
+    """Return the planner's job_summary or a deterministic truncated excerpt of description."""
+    cleaned_plan = " ".join(str(plan_summary or "").split())
+    if cleaned_plan:
+        return cleaned_plan
+    cleaned_desc = " ".join(str(description or "").split())
+    if not cleaned_desc:
+        return ""
+    if len(cleaned_desc) <= max_chars:
+        return cleaned_desc
+    cutoff = max(1, max_chars - 3)
+    truncated = cleaned_desc[:cutoff].rstrip()
+    if " " in truncated and cleaned_desc[cutoff] != " ":
+        truncated = truncated.rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{truncated}..."
+
+
 def _build_planner_user_prompt(
     state: TailoringGraphState,
     profile_json: dict[str, Any],
@@ -342,13 +364,20 @@ def build_tailoring_nodes(
         """Pause at HITL interrupt and route resumed user action or message."""
         posting = state.get("posting") or {}
         fit_breakdown = state.get("fit_breakdown") or {}
+        plan = state.get("plan") or {}
+        job_summary = resolve_job_summary(
+            plan.get("job_summary"),
+            posting.get("description"),
+        )
         payload: dict[str, Any] = {
             "job_id": state["job_id"],
             "title": posting.get("title", ""),
             "company": posting.get("company", ""),
             "location": posting.get("location", ""),
+            "work_mode": posting.get("work_mode", ""),
             "language": posting.get("language", ""),
             "apply_url": posting.get("apply_url", ""),
+            "job_summary": job_summary,
             "fit_score": fit_breakdown.get("fit_score"),
             "major_gaps": list(state.get("major_gaps") or []),
             "missing_posted_at": bool(state.get("missing_posted_at", False)),

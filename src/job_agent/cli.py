@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
+import uvicorn
 
 from job_agent.graph.state import WorkflowRunResult
 from job_agent.graph.workflow import TailoringWorkflowRunner
@@ -23,16 +25,30 @@ from job_agent.schemas.jobs import ApplicationStatus, WorkMode, load_sources_con
 from job_agent.schemas.preferences import JobPreferences, load_job_preferences
 from job_agent.schemas.profile import MasterProfile, load_master_profile
 from job_agent.scoring.scorer import score_pending_jobs
+from job_agent.slack.app import create_http_app, run_socket_mode
+from job_agent.slack.client import SlackClient, SlackWebClientAdapter
+from job_agent.slack.config import (
+    SlackConfig,
+    SlackConfigurationError,
+    SlackTransportMode,
+    load_slack_config,
+    resolve_slack_secrets,
+)
+from job_agent.slack.handlers import SlackCopilotController
+from job_agent.slack.publisher import publish_unposted_review_jobs
 from job_agent.sources.manual import ManualDropError
 from job_agent.storage.repository import JobRepository, StoredJob
 
 app = typer.Typer(help="Autonomous job-hunting and application co-pilot.")
+slack_app = typer.Typer(help="Run and manage the Slack co-pilot.")
+app.add_typer(slack_app, name="slack")
 
 DEFAULT_PREFERENCES_PATH = Path("config/target_roles.yaml")
 DEFAULT_SOURCES_PATH = Path("config/sources.yaml")
 DEFAULT_DB_PATH = Path("data/job_agent.db")
 DEFAULT_PROFILE_PATH = Path("config/master_profile.yaml")
 DEFAULT_LLM_CONFIG_PATH = Path("config/llm.yaml")
+DEFAULT_SLACK_CONFIG_PATH = Path("config/slack.yaml")
 DEFAULT_CHECKPOINT_DB_PATH = Path("data/checkpoints.db")
 DEFAULT_DRAFTS_DIR = Path("data/drafts")
 
@@ -70,6 +86,44 @@ def _load_stage_deps_or_fail(
     except (OSError, ValueError, LLMConfigurationError) as exc:
         _fail(f"Failed to load configuration: {exc}")
     return prefs, profile_obj, llm_client
+
+
+def _default_slack_client_factory(bot_token: str) -> SlackClient:
+    """Create the default SlackWebClientAdapter from a bot token."""
+    return SlackWebClientAdapter.from_token(bot_token)
+
+
+def _normalize_slack_mode(mode: str | None) -> SlackTransportMode | None:
+    """Normalize CLI --mode option (accepting 'socket' as an alias for 'socket_mode')."""
+    if mode is None:
+        return None
+    cleaned = mode.strip().lower()
+    if cleaned == "socket":
+        return "socket_mode"
+    if cleaned in ("socket_mode", "http"):
+        return cleaned  # type: ignore[return-value]
+    _fail(
+        f"Unsupported Slack transport mode '{mode}'. "
+        "Expected 'socket_mode' (or 'socket') or 'http'."
+    )
+
+
+def _load_slack_publish_deps_or_fail(
+    slack_config_path: Path,
+) -> tuple[SlackConfig, SlackClient]:
+    """Load SlackConfig and bot token for publishing to #job-drafts, failing loudly if missing."""
+    try:
+        slack_cfg = load_slack_config(slack_config_path)
+    except (OSError, ValueError) as exc:
+        _fail(f"Failed to load Slack configuration: {exc}")
+
+    bot_token = os.environ.get(slack_cfg.bot_token_env, "").strip()
+    if not bot_token:
+        _fail(
+            f"Missing required environment variable '{slack_cfg.bot_token_env}' "
+            "for Slack publishing."
+        )
+    return slack_cfg, _default_slack_client_factory(bot_token)
 
 
 def _extract_review_fields(
@@ -492,6 +546,16 @@ def draft_command(
         "--drafts-dir",
         help="Directory where drafted PDFs are saved.",
     ),
+    notify_slack: bool = typer.Option(
+        False,
+        "--notify-slack",
+        help="Publish drafted and previously unposted Pending_Review jobs to Slack #job-drafts.",
+    ),
+    slack_config: Path = typer.Option(
+        DEFAULT_SLACK_CONFIG_PATH,
+        "--slack-config",
+        help="Path to Slack YAML configuration.",
+    ),
 ) -> None:
     """Expire stale queued jobs and draft up to daily_draft_limit prioritized candidates."""
     prefs, profile_obj, llm_client = _load_stage_deps_or_fail(
@@ -499,6 +563,11 @@ def draft_command(
         profile=profile,
         llm_config=llm_config,
     )
+    slack_cfg: SlackConfig | None = None
+    slack_client: SlackClient | None = None
+    if notify_slack:
+        slack_cfg, slack_client = _load_slack_publish_deps_or_fail(slack_config)
+
     repo = JobRepository(db)
     expired = repo.expire_stale_queued_jobs(max_age_days=prefs.freshness_policy.max_age_days)
     candidates = repo.list_prioritized_candidates(
@@ -507,8 +576,26 @@ def draft_command(
     )
     if not candidates:
         typer.echo(f"No queued jobs to draft (expired={expired}).")
+        if notify_slack and slack_cfg is not None and slack_client is not None:
+            with TailoringWorkflowRunner(
+                repository=repo,
+                profile=profile_obj,
+                llm_client=llm_client,
+                checkpoint_db_path=checkpoints,
+                drafts_dir=drafts_dir,
+                layout_guardrails=prefs.layout_guardrails,
+                status_callback=lambda msg: typer.echo(msg),
+            ) as runner:
+                published = publish_unposted_review_jobs(
+                    repository=repo,
+                    slack_client=slack_client,
+                    config=slack_cfg,
+                    runner=runner,
+                )
+            typer.echo(f"Published {len(published)} job(s) to Slack.")
         return
 
+    results_by_job_id: dict[str, WorkflowRunResult] = {}
     with TailoringWorkflowRunner(
         repository=repo,
         profile=profile_obj,
@@ -523,8 +610,19 @@ def draft_command(
                 result = runner.draft_job(candidate.job_id)
             except (LLMConfigurationError, StructuredOutputError) as exc:
                 _fail(str(exc))
+            results_by_job_id[candidate.job_id] = result
             fields = _extract_review_fields(result, candidate)
             _echo_draft_details(fields, include_brief_meta=False)
+
+        if notify_slack and slack_cfg is not None and slack_client is not None:
+            published = publish_unposted_review_jobs(
+                repository=repo,
+                slack_client=slack_client,
+                config=slack_cfg,
+                results_by_job_id=results_by_job_id,
+                runner=runner,
+            )
+            typer.echo(f"Published {len(published)} job(s) to Slack.")
 
     typer.echo(f"Drafting complete: drafted={len(candidates)}, expired={expired}")
 
@@ -661,3 +759,175 @@ def review_command(
                 typer.echo(f"Co-Pilot: {reply_text}")
 
             current_fields = updated_fields
+
+
+@app.command("run")
+def run_command(
+    preferences: Path = typer.Option(
+        DEFAULT_PREFERENCES_PATH,
+        "--preferences",
+        help="Path to target_roles YAML configuration.",
+    ),
+    sources: Path = typer.Option(
+        DEFAULT_SOURCES_PATH,
+        "--sources",
+        help="Path to sources YAML configuration.",
+    ),
+    profile: Path = typer.Option(
+        DEFAULT_PROFILE_PATH,
+        "--profile",
+        help="Path to master_profile YAML configuration.",
+    ),
+    llm_config: Path = typer.Option(
+        DEFAULT_LLM_CONFIG_PATH,
+        "--llm-config",
+        help="Path to LLM YAML configuration.",
+    ),
+    db: Path = typer.Option(
+        DEFAULT_DB_PATH,
+        "--db",
+        help="Path to local SQLite database.",
+    ),
+    checkpoints: Path = typer.Option(
+        DEFAULT_CHECKPOINT_DB_PATH,
+        "--checkpoints",
+        help="Path to LangGraph SQLite checkpoint database.",
+    ),
+    drafts_dir: Path = typer.Option(
+        DEFAULT_DRAFTS_DIR,
+        "--drafts-dir",
+        help="Directory where drafted PDFs are saved.",
+    ),
+    notify_slack: bool = typer.Option(
+        False,
+        "--notify-slack",
+        help="Publish drafted and previously unposted Pending_Review jobs to Slack #job-drafts.",
+    ),
+    slack_config: Path = typer.Option(
+        DEFAULT_SLACK_CONFIG_PATH,
+        "--slack-config",
+        help="Path to Slack YAML configuration.",
+    ),
+) -> None:
+    """Execute the full daily pipeline in sequence: ingest -> score -> draft [--notify-slack]."""
+    ingest_command(preferences=preferences, sources=sources, db=db)
+    score_command(
+        preferences=preferences,
+        profile=profile,
+        llm_config=llm_config,
+        db=db,
+    )
+    draft_command(
+        preferences=preferences,
+        profile=profile,
+        llm_config=llm_config,
+        db=db,
+        checkpoints=checkpoints,
+        drafts_dir=drafts_dir,
+        notify_slack=notify_slack,
+        slack_config=slack_config,
+    )
+
+
+@slack_app.command("serve")
+def slack_serve_command(
+    mode: str | None = typer.Option(
+        None,
+        "--mode",
+        help="Transport mode override: socket_mode (or socket) | http.",
+    ),
+    slack_config: Path = typer.Option(
+        DEFAULT_SLACK_CONFIG_PATH,
+        "--slack-config",
+        help="Path to Slack YAML configuration.",
+    ),
+    preferences: Path = typer.Option(
+        DEFAULT_PREFERENCES_PATH,
+        "--preferences",
+        help="Path to target_roles YAML configuration.",
+    ),
+    profile: Path = typer.Option(
+        DEFAULT_PROFILE_PATH,
+        "--profile",
+        help="Path to master_profile YAML configuration.",
+    ),
+    llm_config: Path = typer.Option(
+        DEFAULT_LLM_CONFIG_PATH,
+        "--llm-config",
+        help="Path to LLM YAML configuration.",
+    ),
+    db: Path = typer.Option(
+        DEFAULT_DB_PATH,
+        "--db",
+        help="Path to local SQLite database.",
+    ),
+    checkpoints: Path = typer.Option(
+        DEFAULT_CHECKPOINT_DB_PATH,
+        "--checkpoints",
+        help="Path to LangGraph SQLite checkpoint database.",
+    ),
+    drafts_dir: Path = typer.Option(
+        DEFAULT_DRAFTS_DIR,
+        "--drafts-dir",
+        help="Directory where drafted PDFs are saved.",
+    ),
+) -> None:
+    """Start the Slack co-pilot server in Socket Mode (local) or HTTP mode (Cloud Run)."""
+    normalized_mode = _normalize_slack_mode(mode)
+    try:
+        slack_cfg = load_slack_config(slack_config)
+        secrets = resolve_slack_secrets(slack_cfg, mode_override=normalized_mode)
+    except (OSError, ValueError, SlackConfigurationError) as exc:
+        _fail(str(exc))
+
+    prefs, profile_obj, llm_client = _load_stage_deps_or_fail(
+        preferences=preferences,
+        profile=profile,
+        llm_config=llm_config,
+    )
+    repo = JobRepository(db)
+    slack_client = _default_slack_client_factory(secrets.bot_token)
+    controller = SlackCopilotController(
+        config=slack_cfg,
+        slack_client=slack_client,
+        repository=repo,
+        profile=profile_obj,
+        preferences=prefs,
+        llm_client=llm_client,
+        checkpoint_db_path=checkpoints,
+        drafts_dir=drafts_dir,
+    )
+    active_mode = normalized_mode or slack_cfg.mode
+    try:
+        if active_mode == "socket_mode":
+            typer.echo(
+                f"Starting Slack co-pilot in Socket Mode (channel={slack_cfg.drafts_channel_id})..."
+            )
+            run_socket_mode(
+                config=slack_cfg,
+                controller=controller,
+                secrets=secrets,
+                slack_adapter=(
+                    slack_client if isinstance(slack_client, SlackWebClientAdapter) else None
+                ),
+            )
+        else:
+            typer.echo(
+                f"Starting Slack co-pilot HTTP server on "
+                f"{slack_cfg.http_host}:{slack_cfg.http_port}..."
+            )
+            http_app = create_http_app(
+                config=slack_cfg,
+                controller=controller,
+                secrets=secrets,
+            )
+            uvicorn.run(
+                http_app,
+                host=slack_cfg.http_host,
+                port=slack_cfg.http_port,
+            )
+    except (SlackConfigurationError, RuntimeError) as exc:
+        _fail(str(exc))
+    finally:
+        controller.close()
+

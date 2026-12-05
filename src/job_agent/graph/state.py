@@ -12,6 +12,7 @@ from job_agent.rendering.models import CVSectionKey, TailoredCoverLetter, Tailor
 class TailoringPlan(BaseModel):
     """Structured tailoring plan emitted by the Planner node before drafting."""
 
+    job_summary: str = ""
     angle_summary: str
     selected_experiences: list[str]
     selected_projects: list[str]

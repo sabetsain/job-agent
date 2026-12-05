@@ -21,6 +21,10 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=2.0",
     "typst>=0.13",
     "pypdf>=5.0",
+    "slack-bolt>=1.20",
+    "slack-sdk>=3.33",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
@@ -54,5 +58,18 @@ only_mutate = [
     "src/job_agent/storage/*.py",
     "src/job_agent/scoring/*.py",
     "src/job_agent/auditing/deterministic.py",
+    "src/job_agent/slack/config.py",
+    "src/job_agent/slack/blocks.py",
 ]
-pytest_add_cli_args_test_selection = ["tests/"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_schemas.py",
+    "tests/test_prefilter.py",
+    "tests/test_sources.py",
+    "tests/test_storage_and_cli.py",
+    "tests/test_scoring.py",
+    "tests/test_deterministic_auditor.py",
+    "tests/test_slack_config.py",
+    "tests/test_slack_blocks.py",
+    "-k",
+    "not test_cli_draft and not test_cli_review",
+]

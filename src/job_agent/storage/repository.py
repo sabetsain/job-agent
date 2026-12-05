@@ -18,8 +18,14 @@ _UNSET: Any = object()
 _SELECT_COLUMNS = (
     "job_id, source, external_id, title, company, location, work_mode, language, "
     "apply_url, description, status, rejection_reason, fit_score, fit_breakdown_json, "
-    "cv_pdf_path, cover_letter_pdf_path, slack_thread_ts, gmail_thread_id, "
-    "langgraph_thread_id, posted_at, application_deadline, created_at, updated_at"
+    "cv_pdf_path, cover_letter_pdf_path, slack_thread_ts, slack_cv_file_id, "
+    "slack_cover_letter_file_id, gmail_thread_id, langgraph_thread_id, posted_at, "
+    "application_deadline, created_at, updated_at"
+)
+
+_REQUIRED_JOB_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("slack_cv_file_id", "TEXT"),
+    ("slack_cover_letter_file_id", "TEXT"),
 )
 
 _CREATE_JOBS_TABLE_SQL = """
@@ -41,6 +47,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     cv_pdf_path TEXT,
     cover_letter_pdf_path TEXT,
     slack_thread_ts TEXT,
+    slack_cv_file_id TEXT,
+    slack_cover_letter_file_id TEXT,
     gmail_thread_id TEXT,
     langgraph_thread_id TEXT,
     posted_at TEXT,
@@ -104,6 +112,8 @@ class StoredJob(BaseModel):
     cv_pdf_path: str | None = None
     cover_letter_pdf_path: str | None = None
     slack_thread_ts: str | None = None
+    slack_cv_file_id: str | None = None
+    slack_cover_letter_file_id: str | None = None
     gmail_thread_id: str | None = None
     langgraph_thread_id: str | None = None
     posted_at: datetime | None = None
@@ -144,6 +154,8 @@ def _row_to_stored_job(row: sqlite3.Row) -> StoredJob:
         cv_pdf_path=row["cv_pdf_path"],
         cover_letter_pdf_path=row["cover_letter_pdf_path"],
         slack_thread_ts=row["slack_thread_ts"],
+        slack_cv_file_id=row["slack_cv_file_id"],
+        slack_cover_letter_file_id=row["slack_cover_letter_file_id"],
         gmail_thread_id=row["gmail_thread_id"],
         langgraph_thread_id=row["langgraph_thread_id"],
         posted_at=_parse_dt(row["posted_at"]),
@@ -195,6 +207,14 @@ class JobRepository:
     def _init_schema(self) -> None:
         with self._connection() as conn:
             conn.execute(_CREATE_JOBS_TABLE_SQL)
+            existing_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()
+            }
+            for column_name, column_type in _REQUIRED_JOB_COLUMN_MIGRATIONS:
+                if column_name not in existing_columns:
+                    conn.execute(
+                        f"ALTER TABLE jobs ADD COLUMN {column_name} {column_type}"
+                    )
             conn.execute(_CREATE_PROFILE_SUGGESTIONS_TABLE_SQL)
 
     def exists(self, job_id: str) -> bool:
@@ -256,6 +276,26 @@ class JobRepository:
             ).fetchone()
             return _row_to_stored_job(row) if row is not None else None
 
+    def get_job_by_slack_thread_ts(self, thread_ts: str) -> StoredJob | None:
+        """Fetch a single StoredJob by its Slack thread timestamp, or None if untracked."""
+        with self._connection() as conn:
+            row = conn.execute(
+                f"SELECT {_SELECT_COLUMNS} FROM jobs WHERE slack_thread_ts = ?",
+                (thread_ts,),
+            ).fetchone()
+            return _row_to_stored_job(row) if row is not None else None
+
+    def list_unposted_review_jobs(self) -> list[StoredJob]:
+        """Return Pending_Review jobs with no slack_thread_ts yet for crash recovery."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"SELECT {_SELECT_COLUMNS} FROM jobs "
+                "WHERE status = ? AND slack_thread_ts IS NULL "
+                "ORDER BY created_at ASC, job_id ASC",
+                (ApplicationStatus.PENDING_REVIEW.value,),
+            ).fetchall()
+            return [_row_to_stored_job(row) for row in rows]
+
     def update_job(
         self,
         job_id: str,
@@ -267,6 +307,8 @@ class JobRepository:
         cv_pdf_path: str | None = _UNSET,
         cover_letter_pdf_path: str | None = _UNSET,
         slack_thread_ts: str | None = _UNSET,
+        slack_cv_file_id: str | None = _UNSET,
+        slack_cover_letter_file_id: str | None = _UNSET,
         gmail_thread_id: str | None = _UNSET,
         langgraph_thread_id: str | None = _UNSET,
         updated_at: datetime | None = None,
@@ -296,6 +338,12 @@ class JobRepository:
         if slack_thread_ts is not _UNSET:
             assignments.append("slack_thread_ts = ?")
             params.append(slack_thread_ts)
+        if slack_cv_file_id is not _UNSET:
+            assignments.append("slack_cv_file_id = ?")
+            params.append(slack_cv_file_id)
+        if slack_cover_letter_file_id is not _UNSET:
+            assignments.append("slack_cover_letter_file_id = ?")
+            params.append(slack_cover_letter_file_id)
         if gmail_thread_id is not _UNSET:
             assignments.append("gmail_thread_id = ?")
             params.append(gmail_thread_id)

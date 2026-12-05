@@ -943,3 +943,85 @@ def test_approve_and_dismiss_conclude_workflow(tmp_path: Path) -> None:
     assert repo.get_job(approve_id).status == ApplicationStatus.READY_TO_SUBMIT  # type: ignore[union-attr]
     assert repo.get_job(dismiss_id).status == ApplicationStatus.REJECTED  # type: ignore[union-attr]
     repo.close()
+
+
+def test_human_review_payload_propagates_plan_job_summary(tmp_path: Path) -> None:
+    repo = JobRepository(tmp_path / "jobs.db")
+    job_id = _seed_queued_job(repo, job_id="job-summary-present")
+    handlers = _default_handlers()
+    handlers[TailoringPlan] = lambda _t, _s, _u: _sample_plan().model_copy(
+        update={
+            "job_summary": (
+                "Join Nordic Cloud Systems' backend platform team building Python ingestion "
+                "services and REST APIs with SQL and Docker."
+            )
+        }
+    )
+    llm = ScriptedLLMClient(handlers)
+
+    with TailoringWorkflowRunner(
+        repository=repo,
+        profile=_sample_profile(),
+        llm_client=llm,
+        checkpoint_db_path=tmp_path / "checkpoints.db",
+        drafts_dir=tmp_path / "drafts",
+    ) as runner:
+        result = runner.draft_job(job_id)
+
+    assert result.interrupted is True
+    assert result.interrupt_payload is not None
+    assert result.interrupt_payload["job_summary"] == (
+        "Join Nordic Cloud Systems' backend platform team building Python ingestion "
+        "services and REST APIs with SQL and Docker."
+    )
+    repo.close()
+
+
+def test_human_review_payload_falls_back_to_truncated_description_when_job_summary_blank(
+    tmp_path: Path,
+) -> None:
+    repo = JobRepository(tmp_path / "jobs.db")
+    long_description = (
+        "Nordic Cloud Systems is hiring a Junior Backend Engineer.\n\n"
+        "You will design, build, and operate reliable Python ingestion pipelines, "
+        "PostgreSQL schemas, and Dockerized microservices across our Copenhagen platform team. "
+        "We value clean architecture, automated testing, observability, and pragmatic delivery "
+        "over hype, and offer strong mentorship for early-career engineers."
+    )
+    posting = JobPosting(
+        job_id="job-summary-fallback",
+        source="manual",
+        title="Junior Backend Engineer",
+        company="Nordic Cloud Systems",
+        location="Copenhagen, Denmark",
+        work_mode=WorkMode.HYBRID,
+        language="en",
+        apply_url="https://nordiccloud.example.com/jobs/fallback",
+        description=long_description,
+    )
+    repo.insert_job(posting, status=ApplicationStatus.QUEUED_FOR_DRAFTING)
+
+    handlers = _default_handlers()
+    handlers[TailoringPlan] = lambda _t, _s, _u: _sample_plan().model_copy(
+        update={"job_summary": "   "}
+    )
+    llm = ScriptedLLMClient(handlers)
+
+    with TailoringWorkflowRunner(
+        repository=repo,
+        profile=_sample_profile(),
+        llm_client=llm,
+        checkpoint_db_path=tmp_path / "checkpoints.db",
+        drafts_dir=tmp_path / "drafts",
+    ) as runner:
+        result = runner.draft_job("job-summary-fallback")
+
+    assert result.interrupted is True
+    assert result.interrupt_payload is not None
+    fallback = result.interrupt_payload["job_summary"]
+    assert fallback.startswith("Nordic Cloud Systems is hiring a Junior Backend Engineer.")
+    assert "\n" not in fallback
+    assert fallback.endswith("...")
+    assert len(fallback) <= 320
+    repo.close()
+

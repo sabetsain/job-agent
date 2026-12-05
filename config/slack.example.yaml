@@ -1,0 +1,25 @@
+# Copy to config/slack.yaml (gitignored) and populate with your Slack workspace IDs.
+# NEVER put Slack tokens or signing secrets in this file — keep them in .env or environment variables.
+
+# Transport mode: "socket_mode" (local runs, no public URL) or "http" (Cloud Run HTTPS)
+mode: socket_mode
+
+# Required: Slack channel ID for #job-drafts (e.g. C0123456789)
+drafts_channel_id: C0123456789
+
+# Optional future channels
+profile_updates_channel_id: null
+job_updates_channel_id: null
+
+# Authorized Slack user IDs allowed to interact with the co-pilot (empty = allow all in drafts channel)
+allowed_user_ids:
+  - U0123456789
+
+# Environment variable names holding Slack secrets (resolved at runtime from os.environ)
+bot_token_env: SLACK_BOT_TOKEN
+app_token_env: SLACK_APP_TOKEN
+signing_secret_env: SLACK_SIGNING_SECRET
+
+# HTTP mode bind settings (used when mode is "http")
+http_host: 0.0.0.0
+http_port: 8080

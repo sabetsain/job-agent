@@ -14,7 +14,8 @@ The guiding principles, eligibility rules, and full co-pilot workflows live in [
 - **Stage 1 Fit Scorer & Scoring Evals (`src/job_agent/scoring/`, `tests/evals/`):** Evaluates all `Pending_Scoring` postings (no 3-job cap on scoring), automatically scores out non-technical and hidden senior+ roles, applies Option B transferability (`1.0` credit on entry-level, `0.0` on stretch), flags missing `posted_at`, and verifies matching logic with a curated offline + live evals suite.
 - **Offline Bilingual Typst Rendering (`src/job_agent/rendering/`):** Compiles single-column ATS-friendly PDFs offline using the `typst` Python package (`typst-py`) from validated `TailoredCV` (`basic-resume` style) and `TailoredCoverLetter` (custom matching layout) JSON payloads, supporting native Danish `æ/ø/å`, `[9.0pt, 12.0pt]` body font bounds, and deterministic `pypdf` page-budget checks.
 - **Two-Pass Auditing & LangGraph HITL Workflow (`src/job_agent/auditing/`, `src/job_agent/graph/`):** SQLite-checkpointed `StateGraph` (`Planner -> Writer -> Deterministic Auditor -> LLM Auditor -> Compiler -> Human Review Interrupt`) with surgical `AuditViolation` diagnostics, max-2 internal self-correction passes (always compiling PDFs for human review after pass 2), loud `"Workshopping now..."` progress feedback, direct `apply_url` handoff, conversational ideation without forced rewrites, one-shot `ideation -> re-iterate` routing, weekly profile suggestion caching, and explicit `/approve` / `/dismiss` completion.
-- **CLI Harness (`src/job_agent/cli.py`):** Full terminal workflow (`ingest`, `add`, `list`, `score`, `queue`, `draft`, `review <job_id>`).
+- **Slack Co-Pilot Loop (`src/job_agent/slack/`):** Dual-transport `slack-bolt` co-pilot running locally in Socket Mode (`job-agent slack serve`) or in Cloud Run HTTPS HTTP mode (`--mode http` with FastAPI + `GET /healthz`). Publishes `#job-drafts` Block Kit review cards (header, metadata, **Job Summary**, **Fit Summary**, major gaps, warnings, `[Apply ↗]`, `[Approve]`, `[Dismiss]`) with in-thread `files_upload_v2` PDF uploads and SQLite crash recovery (`slack_thread_ts IS NULL`), routes thread replies through LangGraph (`CHAT` ideation vs. `REITERATE` with `"Workshopping now..."` and revised PDF uploads), updates parent cards on approval/dismissal, and exposes a 100% deterministic `/add-job <url-or-text>` slash command.
+- **CLI Harness (`src/job_agent/cli.py`):** Full terminal and Slack workflow (`ingest`, `add`, `list`, `score`, `queue`, `draft [--notify-slack]`, `run [--notify-slack]`, `review <job_id>`, `slack serve [--mode socket_mode|http]`).
 
 ## Quickstart
 
@@ -28,7 +29,7 @@ uv sync --extra dev
 
 *(Typst is bundled directly via the `typst` Python wheel—no separate `brew install typst` is needed.)*
 
-### 2. Configure Profile, Preferences, Sources & LLM
+### 2. Configure Profile, Preferences, Sources, LLM & Slack
 
 Copy the example config and environment templates into personal files (these are gitignored and shielded by `.antigravityignore`):
 
@@ -37,16 +38,42 @@ cp config/master_profile.example.yaml config/master_profile.yaml
 cp config/target_roles.example.yaml config/target_roles.yaml
 cp config/sources.example.yaml config/sources.yaml
 cp config/llm.example.yaml config/llm.yaml
+cp config/slack.example.yaml config/slack.yaml
 cp .env.example .env
 ```
 
 Set `OPENCODE_API_KEY` in `.env` (or export it in your shell), customize `config/llm.yaml` (`scoring_model` + `reasoning_model`), and add filtered Jobindex RSS feed URLs under `jobindex_rss.feed_urls` in `config/sources.yaml`.
 
-### 3. Run the CLI
+### 3. Slack App Setup (Socket Mode & Cloud Run HTTP Mode)
+
+1. Create a Slack App at [api.slack.com/apps](https://api.slack.com/apps) and add the following **Bot Token Scopes** under *OAuth & Permissions*:
+   - `chat:write` — post review cards, thread replies, ephemeral notices, and update finalized cards
+   - `files:write` — upload compiled CV and Cover Letter PDFs into threads via `files_upload_v2`
+   - `channels:history` — receive replies in public `#job-drafts` threads
+   - `groups:history` — receive replies in private `#job-drafts` threads
+   - `commands` — handle the `/add-job` slash command
+   - `app_mentions:read` — support explicit mentions if configured
+2. Enable **Interactivity & Shortcuts** (for `[Approve]` and `[Dismiss]` buttons), register the `/add-job` **Slash Command**, and subscribe to bot events `message.channels` and `message.groups`.
+3. Configure `config/slack.yaml` with your `drafts_channel_id` and `allowed_user_ids` (no secrets in YAML).
+4. Set environment secrets according to your transport mode:
+   - **Local Socket Mode (default, no public URL or tunnel needed):** Enable *Socket Mode* with an App-Level Token (`connections:write`), and set `SLACK_BOT_TOKEN` (`xoxb-...`) + `SLACK_APP_TOKEN` (`xapp-...`).
+   - **Cloud Run HTTPS HTTP Mode (`--mode http`):** Point Slack Event Subscriptions, Interactivity, and `/add-job` to `https://<your-cloud-run-url>/slack/events`, `/slack/interactions`, and `/slack/commands` (with health check at `GET /healthz`), and set `SLACK_BOT_TOKEN` + `SLACK_SIGNING_SECRET`.
+
+### 4. Run the CLI
 
 ```bash
-# Run daily discovery, pre-filtering, persistence, and 180-day cleanup
+# Run the full daily cycle (ingest -> score -> draft) and publish to #job-drafts (including crash recovery)
+.venv/bin/job-agent run --notify-slack
+
+# Start the Slack co-pilot locally in Socket Mode (default) or in FastAPI HTTP mode
+.venv/bin/job-agent slack serve
+.venv/bin/job-agent slack serve --mode http
+
+# Individual pipeline stages
 .venv/bin/job-agent ingest
+.venv/bin/job-agent score
+.venv/bin/job-agent queue
+.venv/bin/job-agent draft --notify-slack
 
 # Manually add a job from raw text or direct URL (fails loudly if auth-gated/unparseable)
 .venv/bin/job-agent add \
@@ -57,12 +84,7 @@ Set `OPENCODE_API_KEY` in `.env` (or export it in your shell), customize `config
   --text "Entry-level Python and SQL role in Copenhagen."
 .venv/bin/job-agent add --url "https://example.com/careers/junior-engineer"
 
-# Score all Pending_Scoring postings into the draft queue, inspect queue, and draft up to daily limit
-.venv/bin/job-agent score
-.venv/bin/job-agent queue
-.venv/bin/job-agent draft
-
-# Interactive review session (displays Apply URL + compiled PDFs; supports chat, one-shot re-iterate, /approve, /dismiss)
+# Interactive terminal review session (displays Apply URL + compiled PDFs; supports chat, one-shot re-iterate, /approve, /dismiss)
 .venv/bin/job-agent review <job_id>
 
 # Inspect stored jobs filtered by status or language
@@ -71,7 +93,7 @@ Set `OPENCODE_API_KEY` in `.env` (or export it in your shell), customize `config
 
 ## Testing
 
-Run the full offline test suite (including offline scoring evals and real Typst PDF compilation):
+Run the full offline test suite (including offline scoring evals, Slack co-pilot integration tests, and real Typst PDF compilation):
 
 ```bash
 .venv/bin/pytest -v
@@ -83,7 +105,7 @@ Run live scoring evals against the configured OpenCode Go `scoring_model` (requi
 .venv/bin/pytest -v -m eval
 ```
 
-Run mutation testing on deterministic core modules (`schemas/`, `filters/`, `sources/normalize.py`, `storage/`, `scoring/`, `auditing/deterministic.py`):
+Run mutation testing on deterministic core modules (`schemas/`, `filters/`, `sources/normalize.py`, `storage/`, `scoring/`, `auditing/deterministic.py`, `slack/config.py`, `slack/blocks.py`):
 
 ```bash
 .venv/bin/mutmut run
@@ -97,6 +119,6 @@ Run mutation testing on deterministic core modules (`schemas/`, `filters/`, `sou
 - `.agent/skills/application-voice/`: Embedded Voice DNA and anti-AI rules for CVs and cover letters.
 - `.python-version`, `.env.example`, `.antigravityignore`: Explicit runtime pinning and secrets hygiene.
 - `openspec/`: OpenSpec configuration, specs, designs, and task checklists.
-- `config/`: Example YAML templates (`*.example.yaml`).
-- `src/job_agent/`: Core Python package (`schemas/`, `sources/`, `filters/`, `storage/`, `llm/`, `prompts/`, `scoring/`, `rendering/`, `auditing/`, `graph/`, `pipeline.py`, `cli.py`).
-- `tests/`: Unit, integration, rendering, auditor, graph, and `evals/` suites.
+- `config/`: Example YAML templates (`*.example.yaml`, including `slack.example.yaml`).
+- `src/job_agent/`: Core Python package (`schemas/`, `sources/`, `filters/`, `storage/`, `llm/`, `prompts/`, `scoring/`, `rendering/`, `auditing/`, `graph/`, `slack/`, `pipeline.py`, `cli.py`).
+- `tests/`: Unit, integration, rendering, auditor, graph, Slack, and `evals/` suites.

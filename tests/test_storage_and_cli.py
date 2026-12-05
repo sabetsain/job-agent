@@ -112,6 +112,8 @@ def test_sqlite_schema_matches_spec_and_has_no_google_drive_columns(tmp_path: Pa
         "cv_pdf_path",
         "cover_letter_pdf_path",
         "slack_thread_ts",
+        "slack_cv_file_id",
+        "slack_cover_letter_file_id",
         "gmail_thread_id",
         "langgraph_thread_id",
         "posted_at",
@@ -155,6 +157,115 @@ def test_repository_insert_get_and_filter_list(tmp_path: Path) -> None:
 
     danish = repo.list_jobs(language="da")
     assert [j.job_id for j in danish] == ["cccc3333dddd4444"]
+
+
+def test_repository_non_destructively_migrates_existing_db_without_slack_file_id_columns(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "legacy_job_agent.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE jobs (
+                job_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                external_id TEXT,
+                title TEXT NOT NULL,
+                company TEXT NOT NULL,
+                location TEXT NOT NULL,
+                work_mode TEXT NOT NULL,
+                language TEXT NOT NULL,
+                apply_url TEXT NOT NULL,
+                description TEXT NOT NULL,
+                status TEXT NOT NULL,
+                rejection_reason TEXT,
+                fit_score REAL,
+                fit_breakdown_json TEXT,
+                cv_pdf_path TEXT,
+                cover_letter_pdf_path TEXT,
+                slack_thread_ts TEXT,
+                gmail_thread_id TEXT,
+                langgraph_thread_id TEXT,
+                posted_at TEXT,
+                application_deadline TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO jobs (
+                job_id, source, external_id, title, company, location, work_mode,
+                language, apply_url, description, status, created_at, updated_at
+            ) VALUES (
+                'legacy-job-1', 'remotive', 'ext-1', 'Junior Backend Engineer',
+                'Legacy Co', 'Copenhagen, Denmark', 'hybrid', 'en',
+                'https://example.com/legacy', 'Legacy description',
+                'Pending_Review', '2026-06-15T12:00:00.000000+00:00',
+                '2026-06-15T12:00:00.000000+00:00'
+            )
+            """
+        )
+
+    repo = JobRepository(db_path)
+    with sqlite3.connect(db_path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+
+    assert "slack_cv_file_id" in columns
+    assert "slack_cover_letter_file_id" in columns
+
+    migrated = repo.get_job("legacy-job-1")
+    assert migrated is not None
+    assert migrated.title == "Junior Backend Engineer"
+    assert migrated.slack_cv_file_id is None
+    assert migrated.slack_cover_letter_file_id is None
+
+    # Re-opening an already-migrated DB is idempotent
+    repo_again = JobRepository(db_path)
+    assert repo_again.get_job("legacy-job-1") is not None
+
+
+def test_repository_slack_file_ids_thread_lookup_and_unposted_review_recovery(
+    tmp_path: Path,
+) -> None:
+    repo = JobRepository(tmp_path / "slack_state.db")
+    job_a = _make_posting(job_id="job-a", title="Role A")
+    job_b = _make_posting(job_id="job-b", title="Role B")
+    job_c = _make_posting(job_id="job-c", title="Role C")
+    job_d = _make_posting(job_id="job-d", title="Role D")
+
+    repo.insert_job(job_b, ApplicationStatus.PENDING_REVIEW, created_at=FIXED_NOW + timedelta(minutes=1))
+    repo.insert_job(job_a, ApplicationStatus.PENDING_REVIEW, created_at=FIXED_NOW)
+    repo.insert_job(job_c, ApplicationStatus.PENDING_REVIEW, created_at=FIXED_NOW + timedelta(minutes=2))
+    repo.insert_job(job_d, ApplicationStatus.QUEUED_FOR_DRAFTING, created_at=FIXED_NOW)
+
+    updated = repo.update_job(
+        "job-c",
+        slack_thread_ts="1733400000.000300",
+        slack_cv_file_id="FCV001",
+        slack_cover_letter_file_id="FCL001",
+    )
+    assert updated is True
+
+    by_thread = repo.get_job_by_slack_thread_ts("1733400000.000300")
+    assert by_thread is not None
+    assert by_thread.job_id == "job-c"
+    assert by_thread.slack_cv_file_id == "FCV001"
+    assert by_thread.slack_cover_letter_file_id == "FCL001"
+    assert repo.get_job_by_slack_thread_ts("9999999999.000000") is None
+
+    # Updating file IDs on REITERATE replaces them cleanly
+    repo.update_job("job-c", slack_cv_file_id="FCV002", slack_cover_letter_file_id="FCL002")
+    refreshed = repo.get_job("job-c")
+    assert refreshed is not None
+    assert refreshed.slack_cv_file_id == "FCV002"
+    assert refreshed.slack_cover_letter_file_id == "FCL002"
+
+    # Only Pending_Review rows with slack_thread_ts IS NULL are returned, ordered deterministically
+    unposted = repo.list_unposted_review_jobs()
+    assert [j.job_id for j in unposted] == ["job-a", "job-b"]
+
 
 
 # ---------------------------------------------------------------------------
