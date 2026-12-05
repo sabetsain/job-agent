@@ -11,8 +11,16 @@ The system SHALL persist ingested jobs and application lifecycle metadata in a l
 - **WHEN** a Slack reply arrives with `thread_ts` matching a persisted job's `slack_thread_ts`
 - **THEN** `JobRepository.get_job_by_slack_thread_ts(thread_ts)` SHALL return the corresponding `StoredJob` (or `None` if untracked)
 
+#### Scenario: Query unposted Pending_Review jobs for clean crash recovery
+- **WHEN** SQLite contains a `Pending_Review` job with `slack_thread_ts=None` from an interrupted publish run
+- **THEN** `JobRepository.list_unposted_review_jobs()` SHALL return that row so the next Slack publish pass posts it cleanly
+
 ### Requirement: CLI ingestion, manual drop, and state inspection commands
-The system SHALL provide CLI commands (`job-agent ingest`, `job-agent add`, `job-agent list`, `job-agent score`, `job-agent draft [--notify-slack]`, `job-agent queue`, `job-agent review <job_id>`, and `job-agent slack serve [--mode socket_mode|http]`) to execute once-daily discovery + pre-filtering + retention cleanup, manually submit a job posting with loud failure reporting, score all `Pending_Scoring` jobs into the draft queue, drain up to `daily_draft_limit` queued jobs through the tailoring graph (optionally publishing them to `#job-drafts` in Slack), inspect queue depth and stored jobs, interactively review jobs from the terminal, and run the Slack co-pilot bot.
+The system SHALL provide CLI commands (`job-agent ingest`, `job-agent add`, `job-agent list`, `job-agent score`, `job-agent draft [--notify-slack]`, `job-agent run [--notify-slack]`, `job-agent queue`, `job-agent review <job_id>`, and `job-agent slack serve [--mode socket_mode|http]`) to execute once-daily discovery + pre-filtering + retention cleanup, manually submit a job posting with loud failure reporting, score all `Pending_Scoring` jobs into the draft queue, drain up to `daily_draft_limit` queued jobs through the tailoring graph (optionally publishing them and any unposted `Pending_Review` jobs to `#job-drafts` in Slack), execute the full daily pipeline manually (`job-agent run --notify-slack`, reused directly by future cron / Cloud Scheduler jobs), inspect queue depth and stored jobs, interactively review jobs from the terminal, and run the Slack co-pilot bot.
+
+#### Scenario: Run full manual daily cycle with Slack publishing (reused by cron)
+- **WHEN** the user (or a scheduled cron / Cloud Scheduler job) executes `job-agent run --notify-slack`
+- **THEN** the CLI SHALL run `ingest`, `score`, and `draft --notify-slack` in sequence, publishing newly drafted jobs as well as any previously unposted `Pending_Review` jobs (`slack_thread_ts IS NULL`) to `#job-drafts`
 
 #### Scenario: Draft and publish queued jobs to Slack via CLI
 - **WHEN** the user executes `job-agent draft --notify-slack`
