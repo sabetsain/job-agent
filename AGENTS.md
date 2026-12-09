@@ -15,7 +15,7 @@
 
 ## Session Handoff
 
-- Latest session handoff document: `/Users/sebastianmcconnell/.gemini/handoffs/job-agent-schemas-and-ingestion-handoff.md`
+- Latest session handoff document: `.handoffs/job-agent-handoff.md`
 
 # General Instructions
 
