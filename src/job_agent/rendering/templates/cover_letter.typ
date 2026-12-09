@@ -16,7 +16,7 @@
 
 #set page(
   paper: "a4",
-  margin: (top: 2.25cm, bottom: 2.15cm, left: 2.5cm, right: 2.5cm),
+  margin: (top: 2.35cm, bottom: 2.2cm, left: 2.55cm, right: 2.55cm),
 )
 #set text(
   font: ("Inter", "Liberation Sans", "DejaVu Sans"),
@@ -25,7 +25,7 @@
   lang: data.language,
   number-type: "lining",
 )
-#set par(leading: 1.02em, spacing: 1.45em, justify: false)
+#set par(leading: 1.04em, spacing: 1.5em, justify: false)
 
 #let has-text(val) = val != none and val.trim() != ""
 
@@ -54,7 +54,7 @@
   link(href)[#display-url(url)]
 }
 
-#let sep = text(fill: dot_color)[  ·  ]
+#let sep = [#h(0.6em)#text(fill: dot_color)[·]#h(0.6em)]
 
 #let render-header(d) = {
   let direct = ()
@@ -78,15 +78,15 @@
   }
 
   let header_rows = (
-    text(size: 19pt, weight: "bold", fill: heading_ink, tracking: -0.02em)[#d.full_name],
-    v(0.45em),
-    text(size: 8.6pt, fill: muted)[#direct.join(sep)],
+    text(size: 21pt, weight: "bold", fill: heading_ink, tracking: -0.02em)[#d.full_name],
+    1.1em,
+    text(size: 9.0pt, fill: muted)[#direct.join(sep)],
   )
   if profiles.len() > 0 {
-    header_rows.push(v(0.3em))
-    header_rows.push(text(size: 8.6pt, fill: accent)[#profiles.join(sep)])
+    header_rows.push(0.65em)
+    header_rows.push(text(size: 9.0pt, fill: accent)[#profiles.join(sep)])
   }
-  header_rows.push(v(0.72em))
+  header_rows.push(1.3em)
   header_rows.push(line(length: 100%, stroke: 1.1pt + accent))
 
   block(breakable: false, above: 0pt, below: 0pt)[
@@ -96,36 +96,36 @@
 
 #render-header(data)
 
-#block(breakable: false, above: 2.4em, below: 2.3em)[
+#block(breakable: false, above: 2.55em, below: 2.45em)[
   #grid(
     columns: (1fr, auto),
-    gutter: 0.8em,
+    gutter: 1.0em,
     align: (left, top + right),
     stack(
       dir: ttb,
-      spacing: 0.36em,
-      text(size: body_size + 1.0pt, weight: "semibold", fill: heading_ink)[#data.recipient_company],
+      spacing: 0.65em,
+      text(size: body_size + 1.2pt, weight: "semibold", fill: heading_ink)[#data.recipient_company],
       text(size: body_size, weight: "medium", fill: accent)[#data.role_title],
     ),
     [#text(size: body_size - 0.5pt, fill: muted, number-width: "tabular")[#data.date_str]],
   )
 ]
 
-#block(breakable: false, above: 0pt, below: 1.4em)[
+#block(breakable: false, above: 0pt, below: 1.55em)[
   #text(weight: "medium", fill: heading_ink)[#data.greeting]
 ]
 
 #for (idx, paragraph) in data.paragraphs.enumerate() {
   block(
     above: 0pt,
-    below: if idx < data.paragraphs.len() - 1 { 1.45em } else { 0pt },
+    below: if idx < data.paragraphs.len() - 1 { 1.5em } else { 0pt },
   )[#paragraph]
 }
 
-#block(breakable: false, above: 2.3em, below: 0pt)[
+#block(breakable: false, above: 2.55em, below: 0pt)[
   #stack(
     dir: ttb,
-    spacing: 1.0em,
+    spacing: 1.15em,
     [#data.sign_off],
     text(weight: "semibold", fill: heading_ink)[#data.full_name],
   )

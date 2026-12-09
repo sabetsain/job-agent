@@ -25,6 +25,7 @@
     certifications: "Certifications",
     languages: "Languages",
     present: "Present",
+    page_of: (cur, tot) => "Page " + str(cur) + " of " + str(tot),
     months: (
       "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr",
       "05": "May", "06": "Jun", "07": "Jul", "08": "Aug",
@@ -40,6 +41,7 @@
     certifications: "Certificeringer",
     languages: "Sprog",
     present: "Nu",
+    page_of: (cur, tot) => "Side " + str(cur) + " af " + str(tot),
     months: (
       "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr",
       "05": "Maj", "06": "Jun", "07": "Jul", "08": "Aug",
@@ -49,9 +51,23 @@
 )
 #let labels = labels_by_lang.at(data.language, default: labels_by_lang.en)
 
+#let sep = [#h(0.6em)#text(fill: dot_color)[·]#h(0.6em)]
+
 #set page(
   paper: "a4",
-  margin: (top: 1.55cm, bottom: 1.5cm, left: 1.75cm, right: 1.75cm),
+  margin: (top: 2.25cm, bottom: 2.15cm, left: 2.4cm, right: 2.4cm),
+  footer-descent: 0.55cm,
+  footer: context {
+    let total = counter(page).final().first()
+    if total > 1 {
+      let current = counter(page).get().first()
+      align(right)[
+        #text(size: 8.3pt, fill: subtle)[
+          #data.full_name#sep#(labels.page_of)(current, total)
+        ]
+      ]
+    }
+  },
 )
 #set text(
   font: ("Inter", "Liberation Sans", "DejaVu Sans"),
@@ -60,12 +76,12 @@
   lang: data.language,
   number-type: "lining",
 )
-#set par(leading: 0.65em, spacing: 0.55em, justify: false)
+#set par(leading: 0.94em, spacing: 0.82em, justify: false)
 #set list(
   marker: text(fill: accent, size: 0.85em)[•],
   indent: 0.15em,
-  body-indent: 0.58em,
-  spacing: 0.48em,
+  body-indent: 0.72em,
+  spacing: 0.88em,
 )
 
 #let has-text(val) = val != none and val.trim() != ""
@@ -107,8 +123,6 @@
   s
 }
 
-#let sep = text(fill: dot_color)[  ·  ]
-
 #let render-header(d) = {
   let direct = ()
   direct.push(link("mailto:" + d.email)[#d.email])
@@ -131,15 +145,15 @@
   }
 
   let header_rows = (
-    text(size: 19pt, weight: "bold", fill: heading_ink, tracking: -0.02em)[#d.full_name],
-    v(0.45em),
-    text(size: 8.6pt, fill: muted)[#direct.join(sep)],
+    text(size: 21pt, weight: "bold", fill: heading_ink, tracking: -0.02em)[#d.full_name],
+    1.1em,
+    text(size: 9.0pt, fill: muted)[#direct.join(sep)],
   )
   if profiles.len() > 0 {
-    header_rows.push(v(0.3em))
-    header_rows.push(text(size: 8.6pt, fill: accent)[#profiles.join(sep)])
+    header_rows.push(0.65em)
+    header_rows.push(text(size: 9.0pt, fill: accent)[#profiles.join(sep)])
   }
-  header_rows.push(v(0.72em))
+  header_rows.push(1.3em)
   header_rows.push(line(length: 100%, stroke: 1.1pt + accent))
 
   block(breakable: false, above: 0pt, below: 0pt)[
@@ -147,12 +161,12 @@
   ]
 }
 
-#let section-heading(title, top_space: 1.2em) = {
-  block(breakable: false, above: top_space, below: 0.58em)[
+#let section-heading(title, top_space: 1.9em) = {
+  block(breakable: false, sticky: true, above: top_space, below: 0.95em)[
     #stack(
       dir: ttb,
-      spacing: 0.32em,
-      text(size: body_size + 0.5pt, weight: "bold", fill: accent, tracking: 0.03em)[#title],
+      spacing: 0.44em,
+      text(size: body_size + 0.7pt, weight: "bold", fill: accent, tracking: 0.03em)[#title],
       line(length: 100%, stroke: 0.55pt + rule_color),
     )
   ]
@@ -191,26 +205,27 @@
 
     block(
       breakable: false,
-      above: if idx == 0 { 0pt } else { 0.9em },
-      below: if exp.bullets.len() > 0 { 0.5em } else { 0pt },
+      sticky: true,
+      above: if idx == 0 { 0pt } else { 1.65em },
+      below: if exp.bullets.len() > 0 { 0.88em } else { 0pt },
     )[
       #stack(
         dir: ttb,
-        spacing: 0.28em,
+        spacing: 0.46em,
         grid(
           columns: (1fr, auto),
           gutter: 0.8em,
           align: (left, right),
-          [#text(weight: "semibold", fill: heading_ink)[#exp.title]],
-          [#text(size: body_size - 0.8pt, fill: muted, number-width: "tabular")[#date_range]],
+          [#text(size: body_size + 0.4pt, weight: "semibold", fill: heading_ink)[#exp.title]],
+          [#text(size: body_size - 0.6pt, fill: muted, number-width: "tabular")[#date_range]],
         ),
         grid(
           columns: (1fr, auto),
           gutter: 0.8em,
           align: (left, right),
-          [#text(size: body_size - 0.4pt, weight: "medium", fill: muted)[#exp.company]],
+          [#text(size: body_size - 0.2pt, weight: "medium", fill: muted)[#exp.company]],
           if has-text(exp.at("location", default: none)) {
-            [#text(size: body_size - 0.8pt, fill: subtle)[#exp.location]]
+            [#text(size: body_size - 0.6pt, fill: subtle)[#exp.location]]
           } else {
             []
           },
@@ -227,31 +242,39 @@
 
 #let render-projects(projects) = {
   if projects.len() == 0 { return }
-  section-heading(labels.projects)
-  for (idx, proj) in projects.enumerate() {
-    block(
-      breakable: false,
-      above: if idx == 0 { 0pt } else { 0.8em },
-      below: if proj.bullets.len() > 0 { 0.46em } else { 0pt },
-    )[
-      #grid(
-        columns: (1fr, auto),
-        gutter: 0.8em,
-        align: (left, right),
-        [#text(weight: "semibold", fill: heading_ink)[#proj.name]],
-        if has-text(proj.at("url", default: none)) {
-          [#text(size: body_size - 1.0pt, fill: accent)[#format-link(proj.url)]]
-        } else {
-          []
-        },
-      )
-    ]
-    if proj.bullets.len() > 0 {
-      for b in proj.bullets {
-        render-bullet(b)
-      }
+  block(breakable: projects.len() > 3, above: 1.9em, below: 0pt)[
+    #section-heading(labels.projects, top_space: 0pt)
+    #for (idx, proj) in projects.enumerate() {
+      block(
+        breakable: false,
+        above: if idx == 0 { 0pt } else { 1.5em },
+        below: 0pt,
+      )[
+        #block(
+          breakable: false,
+          above: 0pt,
+          below: if proj.bullets.len() > 0 { 0.78em } else { 0pt },
+        )[
+          #grid(
+            columns: (1fr, auto),
+            gutter: 0.8em,
+            align: (left, right),
+            [#text(size: body_size + 0.4pt, weight: "semibold", fill: heading_ink)[#proj.name]],
+            if has-text(proj.at("url", default: none)) {
+              [#text(size: body_size - 0.7pt, fill: accent)[#format-link(proj.url)]]
+            } else {
+              []
+            },
+          )
+        ]
+        #if proj.bullets.len() > 0 {
+          for b in proj.bullets {
+            render-bullet(b)
+          }
+        }
+      ]
     }
-  }
+  ]
 }
 
 #let render-education(education) = {
@@ -272,41 +295,47 @@
 
     block(
       breakable: false,
-      above: if idx == 0 { 0pt } else { 0.8em },
-      below: if edu.highlights.len() > 0 { 0.5em } else { 0pt },
+      above: if idx == 0 { 0pt } else { 1.5em },
+      below: 0pt,
     )[
-      #stack(
-        dir: ttb,
-        spacing: 0.28em,
-        grid(
-          columns: (1fr, auto),
-          gutter: 0.8em,
-          align: (left, right),
-          [#text(weight: "semibold", fill: heading_ink)[#edu.degree]],
-          if date_range != "" {
-            [#text(size: body_size - 0.8pt, fill: muted, number-width: "tabular")[#date_range]]
-          } else {
-            []
-          },
-        ),
-        grid(
-          columns: (1fr, auto),
-          gutter: 0.8em,
-          align: (left, right),
-          [#text(size: body_size - 0.4pt, weight: "medium", fill: muted)[#edu.institution]],
-          if has-text(edu.at("location", default: none)) {
-            [#text(size: body_size - 0.8pt, fill: subtle)[#edu.location]]
-          } else {
-            []
-          },
-        ),
-      )
-    ]
-    if edu.highlights.len() > 0 {
-      for h in edu.highlights {
-        render-highlight(h)
+      #block(
+        breakable: false,
+        above: 0pt,
+        below: if edu.highlights.len() > 0 { 0.82em } else { 0pt },
+      )[
+        #stack(
+          dir: ttb,
+          spacing: 0.46em,
+          grid(
+            columns: (1fr, auto),
+            gutter: 0.8em,
+            align: (left, right),
+            [#text(size: body_size + 0.4pt, weight: "semibold", fill: heading_ink)[#edu.degree]],
+            if date_range != "" {
+              [#text(size: body_size - 0.6pt, fill: muted, number-width: "tabular")[#date_range]]
+            } else {
+              []
+            },
+          ),
+          grid(
+            columns: (1fr, auto),
+            gutter: 0.8em,
+            align: (left, right),
+            [#text(size: body_size - 0.2pt, weight: "medium", fill: muted)[#edu.institution]],
+            if has-text(edu.at("location", default: none)) {
+              [#text(size: body_size - 0.6pt, fill: subtle)[#edu.location]]
+            } else {
+              []
+            },
+          ),
+        )
+      ]
+      #if edu.highlights.len() > 0 {
+        for h in edu.highlights {
+          render-highlight(h)
+        }
       }
-    }
+    ]
   }
 }
 
@@ -314,20 +343,22 @@
   let non_empty = skills.filter(s => s.items.len() > 0)
   if non_empty.len() == 0 { return }
   section-heading(labels.skills)
-  grid(
-    columns: (auto, 1fr),
-    column-gutter: 1.05em,
-    row-gutter: 0.5em,
-    ..non_empty.map(cat => (
-      [#text(weight: "semibold", fill: heading_ink)[#(cat.category + ":")]],
-      [#cat.items.join(", ")],
-    )).flatten()
-  )
+  block(breakable: false, above: 0pt, below: 0pt)[
+    #grid(
+      columns: (auto, 1fr),
+      column-gutter: 1.4em,
+      row-gutter: 0.85em,
+      ..non_empty.map(cat => (
+        [#text(weight: "semibold", fill: heading_ink)[#(cat.category + ":")]],
+        [#cat.items.join(", ")],
+      )).flatten()
+    )
+  ]
 }
 
 #render-header(data)
 
-#section-heading(labels.profile, top_space: 1.0em)
+#section-heading(labels.profile, top_space: 1.65em)
 #data.profile_summary
 
 #for sec in data.section_order {
