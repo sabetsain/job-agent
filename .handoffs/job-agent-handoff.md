@@ -13,7 +13,11 @@
   - Ran a real end-to-end test against OpenCode Go (`deepseek-v4.1-flash` + `deepseek-v4-pro`) on the **Heyra — Associate Forward Deployed Engineer** posting.
   - Fixed OpenCode Go HTTP 400 rejection in `src/job_agent/llm/client.py` by sending `User-Agent: job-agent/0.1.0` and a stable `x-opencode-session` header (covered in `tests/test_llm_and_prompts.py`).
   - Compiled 1-page Typst PDFs committed under `docs/heyra-associate-fde-cv.pdf` and `docs/heyra-associate-fde-cover-letter.pdf` (0 deterministic audit violations, 0 page-overflow warnings).
-  - Offline test suite verified: `.venv/bin/pytest -q` → **253 passed, 0 failed** (8 live evals deselected).
+- **Typst Template & Readability Redesign:**
+  - Redesigned `src/job_agent/rendering/templates/cv.typ` and `cover_letter.typ` to a Clean Nordic sans-serif aesthetic using vendored offline **Inter 4.0** fonts (`src/job_agent/rendering/templates/fonts/`, passed via `font_paths` in `src/job_agent/rendering/compiler.py`) while preserving the `#26428b` deep navy accent, single-column ATS layout, and `[10.0, 12.0]` default `LayoutGuardrails`.
+  - Added 2-row balanced header contact bar, clean clickable URL display (stripping `https://www.` while preserving PDF link annotations), automatic `YYYY-MM` date humanization (`en`/`da`), soft `#cbd5e1` section dividers, bold-lead education highlights, aligned 2-column Skills grid, and wider editorial cover-letter margins (`2.5cm` sides, `2.25cm` top, `1.02em` leading, `1.45em` paragraph spacing).
+  - Recompiled `docs/heyra-associate-fde-cv.pdf` (dropped `IMDb Copy`, tightened bullets & profile) and `docs/heyra-associate-fde-cover-letter.pdf` across 4 visual screenshot iterations — both 1 page at `10.0pt` Inter with 0 mechanical audit violations.
+  - Offline test suite verified: `.venv/bin/pytest -q` → **255 passed, 0 failed** (including 2 new tests in `tests/test_rendering.py` for ISO date humanization and clean clickable URL annotations).
 - **Local Configs (gitignored, not committed):**
   - Real `config/master_profile.yaml`, `config/target_roles.yaml`, `config/llm.yaml`, and `config/sources.yaml` were populated in the dev environment (with `timeout_seconds: 180.0` and `reasoning_effort: "low"` in `config/llm.yaml`).
 

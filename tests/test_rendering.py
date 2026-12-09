@@ -422,3 +422,69 @@ def test_cover_letter_paragraph_count_validation() -> None:
 
     with pytest.raises(ValidationError):
         _sample_en_cover_letter(paragraphs=["One", "Two", "Three", "Four", "Five", "Six"])
+
+
+def test_iso_month_dates_humanize_by_language(tmp_path: Path) -> None:
+    en_cv = _sample_en_cv(
+        experiences=[
+            CVExperience(
+                company="Nordic Data ApS",
+                title="Associate Engineer",
+                start_date="2026-10",
+                end_date="2026-12",
+                location="Copenhagen",
+                bullets=[CVBullet(lead="Systems", text="Shipped reliable services.")],
+            )
+        ]
+    )
+    da_cv = _sample_da_cv(
+        experiences=[
+            CVExperience(
+                company="Grøn Energi A/S",
+                title="Junior Udvikler",
+                start_date="2025-05",
+                end_date="2026-10",
+                location="København",
+                bullets=[CVBullet(lead="Drift", text="Byggede datapipelines.")],
+            )
+        ]
+    )
+
+    en_result = compile_application_pdfs(en_cv, _sample_en_cover_letter(), tmp_path / "en")
+    da_result = compile_application_pdfs(da_cv, _sample_da_cover_letter(), tmp_path / "da")
+
+    en_text = _extract_all_text(en_result.cv_pdf_path)
+    da_text = _extract_all_text(da_result.cv_pdf_path)
+    assert "Oct 2026" in en_text
+    assert "Dec 2026" in en_text
+    assert "Maj 2025" in da_text
+    assert "Okt 2026" in da_text
+
+
+def test_clean_url_display_preserves_clickable_pdf_annotations(tmp_path: Path) -> None:
+    cv = _sample_en_cv(
+        linkedin_url="https://www.linkedin.com/in/sebastian-test/",
+        github_url="https://github.com/sabetsain",
+    )
+    cl = _sample_en_cover_letter(
+        linkedin_url="https://www.linkedin.com/in/sebastian-test/",
+        github_url="https://github.com/sabetsain",
+    )
+
+    result = compile_application_pdfs(cv, cl, tmp_path)
+
+    for pdf_path in (result.cv_pdf_path, result.cover_letter_pdf_path):
+        reader = pypdf.PdfReader(pdf_path)
+        text = reader.pages[0].extract_text() or ""
+        assert "linkedin.com/in/sebastian-test" in text
+        assert "https://www.linkedin.com" not in text
+        assert "github.com/sabetsain" in text
+
+        annots = reader.pages[0].get("/Annots", [])
+        uris = {
+            str(annot.get_object().get("/A", {}).get("/URI", ""))
+            for annot in annots
+        }
+        assert "https://www.linkedin.com/in/sebastian-test/" in uris
+        assert "https://github.com/sabetsain" in uris
+

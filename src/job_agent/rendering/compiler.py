@@ -17,6 +17,7 @@ MAX_BODY_FONT_SIZE_PT: float = 12.0
 DEFAULT_BODY_FONT_SIZE_PT: float = 10.0
 
 TEMPLATES_DIR: Path = Path(__file__).resolve().parent / "templates"
+DEFAULT_FONTS_DIR: Path = TEMPLATES_DIR / "fonts"
 DEFAULT_CV_TEMPLATE: Path = TEMPLATES_DIR / "cv.typ"
 DEFAULT_COVER_LETTER_TEMPLATE: Path = TEMPLATES_DIR / "cover_letter.typ"
 
@@ -57,11 +58,13 @@ class DocumentCompiler:
         *,
         cv_template_path: Path | str | None = None,
         cover_letter_template_path: Path | str | None = None,
+        fonts_dir: Path | str | None = None,
     ) -> None:
         self.cv_template_path = Path(cv_template_path or DEFAULT_CV_TEMPLATE)
         self.cover_letter_template_path = Path(
             cover_letter_template_path or DEFAULT_COVER_LETTER_TEMPLATE
         )
+        self.fonts_dir = Path(fonts_dir) if fonts_dir is not None else DEFAULT_FONTS_DIR
         for template_path in (self.cv_template_path, self.cover_letter_template_path):
             if not template_path.is_file():
                 raise FileNotFoundError(f"Typst template not found: {template_path}")
@@ -80,9 +83,11 @@ class DocumentCompiler:
         out_path = Path(output_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
+        font_paths = [str(self.fonts_dir)] if self.fonts_dir.is_dir() else []
         typst.compile(
             str(template_path),
             output=str(out_path),
+            font_paths=font_paths,
             sys_inputs={
                 "data": model.model_dump_json(),
                 "body_font_size_pt": str(validated_size),

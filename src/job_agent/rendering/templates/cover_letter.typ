@@ -1,4 +1,4 @@
-// Custom offline Cover Letter template matching cv.typ header, typography, accent, and margins.
+// Custom offline Cover Letter template matching cv.typ (Clean Nordic sans-serif).
 #let data = json(bytes(sys.inputs.data))
 #let raw_body_size = float(sys.inputs.at("body_font_size_pt", default: "10.0"))
 #assert(
@@ -8,23 +8,42 @@
 #let body_size = raw_body_size * 1pt
 
 #let accent = rgb("#26428b")
-#let heading_ink = rgb("#111827")
-#let ink = rgb("#1f2937")
-#let muted = rgb("#4b5563")
+#let heading_ink = rgb("#0f172a")
+#let ink = rgb("#1e293b")
+#let muted = rgb("#475569")
+#let dot_color = rgb("#94a3b8")
+#let rule_color = rgb("#cbd5e1")
 
 #set page(
   paper: "a4",
-  margin: (top: 1.25cm, bottom: 1.25cm, left: 1.4cm, right: 1.4cm),
+  margin: (top: 2.25cm, bottom: 2.15cm, left: 2.5cm, right: 2.5cm),
 )
 #set text(
-  font: "Libertinus Serif",
+  font: ("Inter", "Liberation Sans", "DejaVu Sans"),
   size: body_size,
   fill: ink,
   lang: data.language,
+  number-type: "lining",
 )
-#set par(leading: 0.62em, spacing: 0.9em, justify: false)
+#set par(leading: 1.02em, spacing: 1.45em, justify: false)
 
 #let has-text(val) = val != none and val.trim() != ""
+
+#let display-url(url) = {
+  let clean = url.trim()
+  if clean.starts-with("https://") {
+    clean = clean.slice(8)
+  } else if clean.starts-with("http://") {
+    clean = clean.slice(7)
+  }
+  if clean.starts-with("www.") {
+    clean = clean.slice(4)
+  }
+  if clean.ends-with("/") and clean.len() > 1 {
+    clean = clean.slice(0, clean.len() - 1)
+  }
+  clean
+}
 
 #let format-link(url) = {
   let href = if url.starts-with("http://") or url.starts-with("https://") {
@@ -32,59 +51,82 @@
   } else {
     "https://" + url
   }
-  link(href)[#url]
+  link(href)[#display-url(url)]
 }
 
-#let render-header(d) = {
-  text(size: 18pt, weight: "bold", fill: heading_ink)[#d.full_name]
-  v(0.2em)
+#let sep = text(fill: dot_color)[  ·  ]
 
-  let contacts = ()
-  contacts.push(link("mailto:" + d.email)[#d.email])
+#let render-header(d) = {
+  let direct = ()
+  direct.push(link("mailto:" + d.email)[#d.email])
   if has-text(d.at("phone", default: none)) {
-    contacts.push([#d.phone])
+    direct.push([#d.phone])
   }
   if has-text(d.at("location", default: none)) {
-    contacts.push([#d.location])
-  }
-  if has-text(d.at("linkedin_url", default: none)) {
-    contacts.push(format-link(d.linkedin_url))
-  }
-  if has-text(d.at("github_url", default: none)) {
-    contacts.push(format-link(d.github_url))
-  }
-  if has-text(d.at("website_url", default: none)) {
-    contacts.push(format-link(d.website_url))
+    direct.push([#d.location])
   }
 
-  text(size: 9pt, fill: muted)[#contacts.join([  |  ])]
-  v(0.25em)
-  line(length: 100%, stroke: 0.8pt + accent)
+  let profiles = ()
+  if has-text(d.at("linkedin_url", default: none)) {
+    profiles.push(format-link(d.linkedin_url))
+  }
+  if has-text(d.at("github_url", default: none)) {
+    profiles.push(format-link(d.github_url))
+  }
+  if has-text(d.at("website_url", default: none)) {
+    profiles.push(format-link(d.website_url))
+  }
+
+  let header_rows = (
+    text(size: 19pt, weight: "bold", fill: heading_ink, tracking: -0.02em)[#d.full_name],
+    v(0.45em),
+    text(size: 8.6pt, fill: muted)[#direct.join(sep)],
+  )
+  if profiles.len() > 0 {
+    header_rows.push(v(0.3em))
+    header_rows.push(text(size: 8.6pt, fill: accent)[#profiles.join(sep)])
+  }
+  header_rows.push(v(0.72em))
+  header_rows.push(line(length: 100%, stroke: 1.1pt + accent))
+
+  block(breakable: false, above: 0pt, below: 0pt)[
+    #stack(dir: ttb, spacing: 0pt, ..header_rows)
+  ]
 }
 
 #render-header(data)
 
-#v(1.1em)
-#grid(
-  columns: (1fr, auto),
-  gutter: 0.6em,
-  [
-    #strong(data.recipient_company) \
-    #text(fill: accent, weight: "bold")[#data.role_title]
-  ],
-  align(right)[#text(fill: muted)[#data.date_str]],
-)
-
-#v(1.0em)
-#data.greeting
-
-#v(0.35em)
-#for paragraph in data.paragraphs [
-  #paragraph
-  #parbreak()
+#block(breakable: false, above: 2.4em, below: 2.3em)[
+  #grid(
+    columns: (1fr, auto),
+    gutter: 0.8em,
+    align: (left, top + right),
+    stack(
+      dir: ttb,
+      spacing: 0.36em,
+      text(size: body_size + 1.0pt, weight: "semibold", fill: heading_ink)[#data.recipient_company],
+      text(size: body_size, weight: "medium", fill: accent)[#data.role_title],
+    ),
+    [#text(size: body_size - 0.5pt, fill: muted, number-width: "tabular")[#data.date_str]],
+  )
 ]
 
-#v(0.6em)
-#data.sign_off \
-#v(0.4em)
-#strong(data.full_name)
+#block(breakable: false, above: 0pt, below: 1.4em)[
+  #text(weight: "medium", fill: heading_ink)[#data.greeting]
+]
+
+#for (idx, paragraph) in data.paragraphs.enumerate() {
+  block(
+    above: 0pt,
+    below: if idx < data.paragraphs.len() - 1 { 1.45em } else { 0pt },
+  )[#paragraph]
+}
+
+#block(breakable: false, above: 2.3em, below: 0pt)[
+  #stack(
+    dir: ttb,
+    spacing: 1.0em,
+    [#data.sign_off],
+    text(weight: "semibold", fill: heading_ink)[#data.full_name],
+  )
+]
