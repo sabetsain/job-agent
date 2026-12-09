@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any, Literal, Protocol, TypeVar
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -13,6 +14,8 @@ from job_agent.llm.config import LLMConfig
 
 ModelTier = Literal["scoring", "reasoning"]
 T = TypeVar("T", bound=BaseModel)
+
+_USER_AGENT = "job-agent/0.1.0"
 
 
 class LLMConfigurationError(RuntimeError):
@@ -56,15 +59,25 @@ def _resolve_tier_settings(config: LLMConfig, tier: ModelTier) -> tuple[str, str
     return model_name, base_url, api_key
 
 
-def build_chat_model(config: LLMConfig, tier: ModelTier) -> ChatOpenAI:
+def build_chat_model(
+    config: LLMConfig,
+    tier: ModelTier,
+    *,
+    session_id: str | None = None,
+) -> ChatOpenAI:
     """Construct a ChatOpenAI client configured for the requested OpenCode Go tier."""
     model_name, base_url, api_key = _resolve_tier_settings(config, tier)
+    resolved_session_id = session_id or f"job-agent-{uuid.uuid4().hex}"
     kwargs: dict[str, Any] = {
         "model": model_name,
         "base_url": base_url,
         "api_key": SecretStr(api_key),
         "temperature": config.temperature,
         "timeout": config.timeout_seconds,
+        "default_headers": {
+            "User-Agent": _USER_AGENT,
+            "x-opencode-session": resolved_session_id,
+        },
     }
     if tier == "reasoning" and config.reasoning_effort is not None:
         kwargs["reasoning_effort"] = config.reasoning_effort
@@ -74,13 +87,18 @@ def build_chat_model(config: LLMConfig, tier: ModelTier) -> ChatOpenAI:
 class OpenCodeLLMClient:
     """OpenCode Go dual-tier client enforcing LangChain native structured outputs."""
 
-    def __init__(self, config: LLMConfig) -> None:
+    def __init__(self, config: LLMConfig, *, session_id: str | None = None) -> None:
         self._config = config
+        self._session_id = session_id or f"job-agent-{uuid.uuid4().hex}"
         self._models: dict[ModelTier, Any] = {}
 
     def _get_model(self, tier: ModelTier) -> Any:
         if tier not in self._models:
-            self._models[tier] = build_chat_model(self._config, tier)
+            self._models[tier] = build_chat_model(
+                self._config,
+                tier,
+                session_id=self._session_id,
+            )
         return self._models[tier]
 
     def invoke_structured(

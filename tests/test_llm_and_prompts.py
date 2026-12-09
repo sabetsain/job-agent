@@ -117,16 +117,24 @@ def test_build_chat_model_wires_dual_tier_opencode_settings(
         timeout_seconds=45.0,
     )
 
-    scoring_llm = build_chat_model(cfg, "scoring")
-    reasoning_llm = build_chat_model(cfg, "reasoning")
+    scoring_llm = build_chat_model(cfg, "scoring", session_id="sess-test-123")
+    reasoning_llm = build_chat_model(cfg, "reasoning", session_id="sess-test-123")
 
     assert scoring_llm.model_name == "deepseek-v4.1-flash"
     assert scoring_llm.openai_api_base == "https://free.opencode.example/v1"
     assert scoring_llm.openai_api_key.get_secret_value() == "free-tier-key"
+    assert scoring_llm.default_headers == {
+        "User-Agent": "job-agent/0.1.0",
+        "x-opencode-session": "sess-test-123",
+    }
 
     assert reasoning_llm.model_name == "deepseek-v4-pro"
     assert reasoning_llm.openai_api_base == DEFAULT_OPENCODE_BASE_URL
     assert reasoning_llm.openai_api_key.get_secret_value() == "test-secret-key"
+    assert reasoning_llm.default_headers == {
+        "User-Agent": "job-agent/0.1.0",
+        "x-opencode-session": "sess-test-123",
+    }
 
 
 def test_invoke_structured_returns_validated_model_and_retries_on_parse_error() -> None:
