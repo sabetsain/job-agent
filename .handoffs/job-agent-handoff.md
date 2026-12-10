@@ -17,6 +17,7 @@
   - Redesigned `src/job_agent/rendering/templates/cv.typ` and `cover_letter.typ` to a Clean Nordic sans-serif aesthetic using vendored offline **Inter 4.0** fonts (`src/job_agent/rendering/templates/fonts/`, passed via `font_paths` in `src/job_agent/rendering/compiler.py`) while preserving the `#26428b` deep navy accent, single-column ATS layout, and `[10.0, 12.0]` default `LayoutGuardrails`.
   - Fixed Typst `stack` spacing and explicit `#h(0.6em)` dot separators for a generous 2-row letterhead, added clean clickable URL display (stripping `https://www.` while preserving PDF link annotations), automatic `YYYY-MM` date humanization (`en`/`da`), soft `#cbd5e1` section dividers, bold-lead education highlights, aligned 2-column Skills grid, cohesive multi-page CV flow with localized footer (`Page X of Y` / `Side X af Y`, hidden on 1-page CVs), and wide editorial margins (`2.4cm` CV sides, `2.55cm` Cover Letter sides with `1.04em` leading).
   - Recompiled `docs/heyra-associate-fde-cv.pdf` (~1.72 pages, clean break before `Projects`, full un-compressed content) and `docs/heyra-associate-fde-cover-letter.pdf` (1 page, ~84% fill) at `10.0pt` Inter with 0 mechanical audit violations.
+  - Codified the CV (`1 page` or `1.5–2 pages`, never `< 1.5` pages) and Cover Letter (`1 page`) page-budget and negative-space rule into `docs/INTENT.md` (`Design Integrity`).
   - Offline test suite verified: `.venv/bin/pytest -q` → **255 passed, 0 failed** (including 2 new tests in `tests/test_rendering.py` for ISO date humanization and clean clickable URL annotations).
 - **Local Configs (gitignored, not committed):**
   - Real `config/master_profile.yaml`, `config/target_roles.yaml`, `config/llm.yaml`, and `config/sources.yaml` were populated in the dev environment (with `timeout_seconds: 180.0` and `reasoning_effort: "low"` in `config/llm.yaml`).
@@ -34,6 +35,8 @@
    - Default `timeout_seconds: 60.0` timed out on `deepseek-v4-pro` Writer calls; unset `reasoning_effort` caused `llm_auditor` to exceed 5 minutes. Consider updating defaults in `config/llm.example.yaml` (`timeout_seconds: 180.0`, `reasoning_effort: "low"`).
 5. **Workable JS-rendered URLs (`src/job_agent/sources/manual.py`):**
    - `apply.workable.com` stalled on raw `httpx` fetch in the remote VM; ingested cleanly via `job-agent add --file`.
+6. **CV page-budget guardrail alignment (`src/job_agent/schemas/preferences.py` / `src/job_agent/rendering/compiler.py`):**
+   - `docs/INTENT.md` now allows CVs to be either `1 page` or `1.5–2 pages` (never an awkward partial overflow under `1.5` pages), while `LayoutGuardrails.max_cv_pages` still defaults to `1` with no minimum page-2 fill check yet. Align spec/guardrails when ready.
 
 ## Immediate Next Steps
 
